@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gerador de Mensagem ML</title>
+    <style>
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; 
+            max-width: 600px; 
+            margin: 40px auto; 
+            padding: 20px; 
+            background-color: #f5f5f5; 
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h2 { color: #2d3277; margin-top: 0; }
+        input[type="text"] { 
+            width: 100%; 
+            padding: 12px; 
+            margin-bottom: 15px; 
+            border: 1px solid #ccc; 
+            border-radius: 4px; 
+            box-sizing: border-box; 
+            font-size: 16px;
+        }
+        button { 
+            background-color: #3483fa; 
+            color: white; 
+            border: none; 
+            padding: 12px 20px; 
+            border-radius: 4px; 
+            cursor: pointer; 
+            font-size: 16px; 
+            font-weight: bold;
+            width: 100%;
+            transition: background-color 0.2s;
+        }
+        button:hover { background-color: #2968c8; }
+        .btn-copy { background-color: #00a650; margin-top: 15px; }
+        .btn-copy:hover { background-color: #008f45; }
+        textarea { 
+            width: 100%; 
+            height: 200px; 
+            margin-top: 20px; 
+            padding: 15px; 
+            border: 1px solid #ccc; 
+            border-radius: 4px; 
+            box-sizing: border-box; 
+            resize: vertical; 
+            font-family: inherit;
+            font-size: 15px;
+        }
+        .loading { display: none; color: #00a650; font-weight: bold; margin-top: 15px; text-align: center; }
+        .error { color: #e3242b; margin-top: 15px; font-weight: bold; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>🛍️ Gerador de Mensagens ML</h2>
+        <input type="text" id="linkInput" placeholder="Cole o link do produto (ex: https://meli.la/...)">
+        <button onclick="gerarMensagem()">Gerar Mensagem</button>
+        
+        <p id="status" class="loading">Buscando dados do produto... ⏳</p>
+        <p id="error" class="error"></p>
+
+        <textarea id="resultado" placeholder="A mensagem formatada aparecerá aqui..."></textarea>
+        <button class="btn-copy" onclick="copiarTexto()">📋 Copiar Mensagem</button>
+    </div>
+
+    <script>
+        async function gerarMensagem() {
+            const linkOriginal = document.getElementById('linkInput').value.trim();
+            const statusEl = document.getElementById('status');
+            const errorEl = document.getElementById('error');
+            const resultadoEl = document.getElementById('resultado');
+
+            errorEl.textContent = '';
+            resultadoEl.value = '';
+
+            if (!linkOriginal) {
+                errorEl.textContent = 'Por favor, cole um link antes de gerar.';
+                return;
+            }
+
+            statusEl.style.display = 'block';
+
+            try {
+                // Proxy para contornar bloqueios de CORS
+                const proxyUrl = 'https://corsproxy.io/?';
+                const response = await fetch(proxyUrl + encodeURIComponent(linkOriginal));
+
+                if (!response.ok) throw new Error('Falha ao acessar o link via proxy.');
+
+                const htmlText = await response.text();
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(htmlText, 'text/html');
+
+                // --- NOVA EXTRAÇÃO DE DADOS (Baseada na página de afiliado/vitrine) ---
+                
+                // 1. Título (Busca na vitrine ou na página normal)
+                const titleElement = doc.querySelector('.poly-component__title, h1.ui-pdp-title');
+                const title = titleElement ? titleElement.innerText.trim() : 'Produto';
+
+                // 2. Preço Original (De:)
+                const oldPriceNode = doc.querySelector('s.andes-money-amount--previous');
+                let originalPrice = '';
+                if (oldPriceNode) {
+                    const fraction = oldPriceNode.querySelector('.andes-money-amount__fraction')?.innerText.trim() || '';
+                    const cents = oldPriceNode.querySelector('.andes-money-amount__cents')?.innerText.trim() || '00';
+                    if (fraction) originalPrice = `${fraction},${cents}`;
+                }
+
+                // 3. Preço Atual (Por:)
+                let currentPriceNode = doc.querySelector('.poly-price__current');
+                // Se não achar o bloco de vitrine, tenta o da página de produto padrão
+                if (!currentPriceNode) {
+                    currentPriceNode = doc.querySelector('.ui-pdp-price__second-line') || doc.querySelector('.ui-pdp-price');
+                }
+
+                let currentPrice = '';
+                let discount = '';
+
+                if (currentPriceNode) {
+                    const currFraction = currentPriceNode.querySelector('.andes-money-amount__fraction')?.innerText.trim() || '';
+                    const currCents = currentPriceNode.querySelector('.andes-money-amount__cents')?.innerText.trim() || '00';
+                    if (currFraction) currentPrice = `${currFraction},${currCents}`;
+
+                    const discountElement = currentPriceNode.querySelector('.andes-money-amount__discount');
+                    if (discountElement) discount = discountElement.innerText.trim();
+                }
+
+                // --- FORMATAÇÃO DA MENSAGEM ---
+                let mensagem = `* ${title} *\n\n`;
+
+                if (originalPrice) {
+                    mensagem += `~De R$ ${originalPrice}~\n`;
+                }
+
+                if (currentPrice) {
+                    let priceLine = `Por R$ ${currentPrice}`;
+                    if (discount) {
+                        discount = discount.replace('OFF', 'de Desconto').trim();
+                        priceLine += ` (${discount})`;
+                    }
+                    mensagem += priceLine + `\n\n`;
+                }
+
+                mensagem += `🛒 Link do Produto ⤵️ \n${linkOriginal}`;
+
+                resultadoEl.value = mensagem;
+
+            } catch (error) {
+                console.error(error);
+                errorEl.textContent = 'Erro ao ler o link. O Mercado Livre pode ter bloqueado a consulta.';
+            } finally {
+                statusEl.style.display = 'none';
+            }
+        }
+
+        function copiarTexto() {
+            const textarea = document.getElementById('resultado');
+            if(!textarea.value) {
+                alert('Não há mensagem para copiar!');
+                return;
+            }
+            textarea.select();
+            document.execCommand('copy');
+            alert('Mensagem copiada com sucesso!');
+        }
+    </script>
+</body>
+</html>
